@@ -17,7 +17,7 @@ import io
 import json
 import sys
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 try:
@@ -28,7 +28,7 @@ except ImportError:
 
 # ── Sensor reading ───────────────────────────────────────────────
 
-def _read_psutil_temps() -> Optional[Dict[str, List[Dict[str, float]]]]:
+def _read_psutil_temps() -> Optional[Dict[str, List[Dict[str, Any]]]]:
     """Read temperatures via psutil.sensors_temperatures().
 
     Returns a nested dict like:
@@ -46,19 +46,33 @@ def _read_psutil_temps() -> Optional[Dict[str, List[Dict[str, float]]]]:
         return None
 
     try:
-        temps = psutil.sensors_temperatures()
+        raw = psutil.sensors_temperatures()
     except Exception:
         return None
 
     # psutil returns None when sensor support is not available
-    if not temps:
+    if not raw:
         return None
 
-    return temps
+    # psutil.sensors_temperatures() returns shwtemp namedtuples
+    # (namedtuple subclass), not plain dicts. Normalize them to dicts
+    # so downstream code can use .get() consistently.
+    result: Dict[str, List[Dict[str, Any]]] = {}
+    for name, sensors in raw.items():
+        result[name] = []
+        for sensor in sensors:
+            result[name].append({
+                "current": sensor.current,
+                "high": sensor.high,
+                "critical": sensor.critical,
+                "label": sensor.label,
+            })
+
+    return result
 
 
 def _read_sysfs_temps(primary_paths: List[str],
-                      fallback_paths: List[str]) -> Optional[Dict[str, List[Dict[str, float]]]]:
+                      fallback_paths: List[str]) -> Optional[Dict[str, List[Dict[str, Any]]]]:
     """Read temperatures from Linux sysfs thermal zones.
 
     Tries ``primary_paths`` first, then ``fallback_paths``.
@@ -121,14 +135,14 @@ def _read_sysfs_temps(primary_paths: List[str],
     return None
 
 
-def get_sysfs_temps() -> Optional[Dict[str, List[Dict[str, float]]]]:
+def get_sysfs_temps() -> Optional[Dict[str, List[Dict[str, Any]]]]:
     """Public wrapper that tries both sysfs thermal-zone paths."""
     primary = ["/sys/class/thermal/thermal_zone*/temp"]
     fallback = ["/sys/devices/virtual/thermal/thermal_zone*/temp"]
     return _read_sysfs_temps(primary, fallback)
 
 
-def read_temperatures() -> Optional[Dict[str, List[Dict[str, float]]]]:
+def read_temperatures() -> Optional[Dict[str, List[Dict[str, Any]]]]:
     """Read CPU temperatures, using psutil first, then sysfs fallback.
 
     Returns a unified dict structure regardless of backend.
@@ -148,7 +162,7 @@ def read_temperatures() -> Optional[Dict[str, List[Dict[str, float]]]]:
 
 
 def extract_core_temps(
-    raw: Dict[str, List[Dict[str, float]]],
+    raw: Dict[str, List[Dict[str, Any]]],
     core_index: Optional[int],
     max_only: bool,
 ) -> List[Tuple[str, float]]:
